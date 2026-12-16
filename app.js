@@ -1,156 +1,154 @@
-/* Funnel Leaks - all logic runs in the browser. No network calls. */
+/* Funnel Leaks - engine and screens. No network calls. */
 (function () {
   'use strict';
-
-  var KEY = 'funnelLeaks.v1';
+  var KEY = 'funnelLeaks.v2';
   var PERIODS = { day: { label: 'Day', mult: 30 }, week: { label: 'Week', mult: 4.345 }, month: { label: 'Month', mult: 1 } };
-  var MEANING = {
-    load: 'Clicks that never reach the page.',
-    page: 'People who read the page and leave without starting a checkout.',
-    pay: 'People who reach the pay screen and never finish.'
-  };
-  var WHERE = { load: 'on the way to your page', page: 'between the page and the checkout', pay: 'at checkout' };
-  var STAGE_LABEL = { clicks: 'clicks', views: 'page views', checkouts: 'checkouts started', purchases: 'purchases' };
-  var SHORTNAME = { load: 'Clicks \u2192 page', page: 'Page \u2192 checkout', pay: 'Checkout \u2192 paid' };
-  var TO_LABEL = { clicks: 'clicks', views: 'page views', checkouts: 'a checkout', purchases: 'a payment' };
+  var S = null, demo = /[?&]demo=1/.test(location.search);
 
-  var S = null;
-  var demo = /[?&]demo=1/.test(location.search);
-
-  /* ---------- state ---------- */
   function blank() {
-    return { funnel: 'ad', period: 'month', label: '', aov: 449, counts: { clicks: '', views: '', checkouts: '', purchases: '' }, bench: {}, log: [] };
+    return { v: 2, funnel: 'lead', temp: 'cold', period: 'month', price: '', margin: '',
+      codShare: 60, refundPct: 0, counts: {}, direct: {}, bench: {}, log: [] };
   }
   function load() {
     try {
-      var raw = localStorage.getItem(KEY);
-      if (!raw) return blank();
-      var s = JSON.parse(raw);
-      var b = blank();
+      var raw = localStorage.getItem(KEY); if (!raw) return blank();
+      var s = JSON.parse(raw), b = blank();
       for (var k in b) if (!(k in s)) s[k] = b[k];
-      s.counts = s.counts || {};
-      s.bench = s.bench || {};
-      s.log = s.log || [];
+      s.counts = s.counts || {}; s.direct = s.direct || {}; s.bench = s.bench || {}; s.log = s.log || [];
       return s;
     } catch (e) { return blank(); }
   }
-  function save() {
-    if (demo) return;
-    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
-  }
-  function num(v) {
-    var n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.]/g, ''));
-    return isFinite(n) ? n : 0;
-  }
+  function save() { if (demo) return; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } }
+  function num(v) { var n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; }
   function money(n) {
-    n = Math.round(n);
-    if (n >= 100000) n = Math.round(n / 1000) * 1000;
+    n = Math.round(n); var neg = n < 0; n = Math.abs(n);
+    if (n >= 10000000) n = Math.round(n / 100000) * 100000;
+    else if (n >= 100000) n = Math.round(n / 1000) * 1000;
     else if (n >= 10000) n = Math.round(n / 100) * 100;
     else if (n >= 1000) n = Math.round(n / 10) * 10;
-    return '\u20B9' + n.toLocaleString('en-IN');
+    return (neg ? '\u2212\u20B9' : '\u20B9') + n.toLocaleString('en-IN');
   }
   function pct(x, d) {
-    if (x == null) return 'no data';
+    if (x == null || !isFinite(x)) return '-';
     var v = x * 100;
+    if (v >= 100) return Math.round(v) + '%';
     return (v >= 10 ? v.toFixed(0) : v.toFixed(d == null ? 1 : d)) + '%';
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-  function today() {
-    return new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  function today() { return new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); }
+  function inr(n) { return Math.round(n).toLocaleString('en-IN'); }
+
+  function benchFor(key) {
+    var r = RATES[key], o = (S.bench || {})[key] || {}, base = benchOf(r, { temp: S.temp, band: bandOf(num(S.price)) });
+    return { id: key, good: o.good != null ? o.good : base.good, leak: o.leak != null ? o.leak : base.leak, edited: o.good != null || o.leak != null, base: base };
   }
+  function statusOf(rate, b) { if (rate == null) return 'none'; return rate >= b.good ? 'good' : (rate >= b.leak ? 'watch' : 'leak'); }
 
   /* ---------- engine ---------- */
-  function benchFor(key) {
-    var b = BENCH[key], o = (S.bench || {})[key] || {};
-    return {
-      id: key, name: b.name, short: b.short, why: b.why, source: b.source, tag: b.tag,
-      good: o.good != null ? o.good : b.good,
-      leak: o.leak != null ? o.leak : b.leak,
-      edited: o.good != null || o.leak != null
-    };
-  }
-  function statusOf(rate, b) {
-    if (rate == null) return 'none';
-    return rate >= b.good ? 'good' : (rate >= b.leak ? 'watch' : 'leak');
-  }
-
   function analyze() {
-    var f = FUNNELS[S.funnel];
-    var mult = PERIODS[S.period].mult;
-    var aov = num(S.aov);
-    var c = S.counts || {};
+    var f = FUNNELS[S.funnel], mult = PERIODS[S.period].mult, price = num(S.price), margin = num(S.margin) / 100;
+    var c = S.counts || {}, rates = [], byKey = {};
 
-    var rates = f.rates.map(function (r) {
-      var up = num(c[r.from]), down = num(c[r.to]);
-      var b = benchFor(r.key);
+    f.chain.forEach(function (row, i) {
+      var from = row[0], to = row[1], key = row[2], def = RATES[key];
+      var up = num(c[from]), down = num(c[to]);
+      var b = benchFor(key);
       var rate = up > 0 ? down / up : null;
-      return { key: r.key, from: r.from, to: r.to, up: up, down: down, rate: rate, bench: b, status: statusOf(rate, b), value: 0, extra: 0 };
+      var enough = up >= def.minDenom && rate != null;
+      var o = { key: key, def: def, from: from, to: to, up: up, down: down, rate: rate, bench: b,
+        status: enough ? statusOf(rate, b) : 'unknown', enough: enough, idx: i, value: 0, extra: 0, needed: Math.max(0, def.minDenom - up) };
+      rates.push(o); byKey[key] = o;
     });
 
-    rates.forEach(function (r, i) {
-      if (r.rate == null) return;
-      var gap = r.bench.good - r.rate;
-      if (gap <= 0) return;
-      var extraAtNext = r.up * gap;
+    /* direct percentages (RTO) */
+    var directRates = [];
+    (f.direct || []).forEach(function (key) {
+      var def = RATES[key], v = num(S.direct[key]) / 100, b = benchFor(key);
+      if (S.direct[key] === '' || S.direct[key] == null) return;
+      var o = { key: key, def: def, rate: v, bench: b, inverse: true, status: v <= b.good ? 'good' : (v <= b.leak ? 'watch' : 'leak'), value: 0, extra: 0, enough: true };
+      directRates.push(o); byKey[key] = o;
+    });
+
+    /* money */
+    var units = num(c[f.resultStage]) * mult;
+    var spendM = num(c.spend) * mult;
+    var codShare = num(S.codShare) / 100, refund = num(S.refundPct) / 100;
+    var rtoRate = S.funnel === 'ecom' && S.direct.rto != null ? num(S.direct.rto) / 100 : 0;
+    var keepFactor = (1 - rtoRate * codShare) * (1 - refund);
+    var revenue = units * price * keepFactor;
+    var profitPerUnit = price * keepFactor * margin;
+    var profit = revenue * margin - spendM;
+    var roas = spendM > 0 ? revenue / spendM : null;
+    var breakeven = margin > 0 ? 1 / margin : null;
+
+    /* leak values in profit */
+    rates.forEach(function (o, i) {
+      if (!o.enough || o.rate >= o.bench.good) return;
       var downstream = 1;
       for (var j = i + 1; j < rates.length; j++) downstream *= (rates[j].rate == null ? 0 : rates[j].rate);
-      r.extra = extraAtNext * downstream;
-      r.value = r.extra * mult * aov;
+      o.extra = o.up * (o.bench.good - o.rate) * downstream * mult;
+      o.value = o.extra * profitPerUnit;
+    });
+    directRates.forEach(function (o) {
+      if (!o.inverse || o.rate <= o.bench.good) return;
+      o.extra = units * codShare * (o.rate - o.bench.good);
+      o.value = o.extra * price * (1 - refund) * margin;
     });
 
-    var leaks = rates.filter(function (r) { return r.value > 0; }).sort(function (a, b) { return b.value - a.value; });
+    var all = rates.concat(directRates);
+    /* a gap smaller than 8% below the healthy line is noise, not a leak worth chasing */
+    all.forEach(function (o) {
+      o.trivial = !o.inverse && o.enough && o.rate < o.bench.good && o.rate >= o.bench.good * 0.92;
+    });
+    var leaks = all.filter(function (o) { return o.value > 1 && !o.trivial; }).sort(function (a, b) { return b.value - a.value; });
+    var trivial = all.filter(function (o) { return o.trivial; });
+    var judged = rates.filter(function (o) { return o.enough; }).length;
+    var healthyOnes = rates.filter(function (o) { return o.enough && o.status === 'good'; }).length;
+    var allHealthy = judged > 0 && healthyOnes === judged && directRates.every(function (o) { return o.status === 'good'; });
 
-    var ob = benchFor(f.overall.bench);
-    var ovUp = num(c[f.overall.from]), ovDown = num(c[f.overall.to]);
-    var overall = { up: ovUp, down: ovDown, rate: ovUp > 0 ? ovDown / ovUp : null, bench: ob };
-    overall.status = statusOf(overall.rate, ob);
+    var s = {}; rates.forEach(function (o) { s[o.key] = o.status; });
+    directRates.forEach(function (o) { s[o.key] = o.status; });
 
-    var purchasesMonth = num(c[f.overall.to]) * mult;
-    var ideal = num(c[f.stages[0].key]);
-    rates.forEach(function (r) { ideal *= Math.max(r.rate || 0, r.bench.good); });
-    var idealMonth = ideal * mult;
+    /* the upper bound: every judged step at the healthy line */
+    var ideal = num(c[f.chain[0][0]]);
+    rates.forEach(function (o) {
+      var r = o.rate == null ? 0 : o.rate;
+      if (o.enough && r < o.bench.good * 0.92) r = Math.max(r, o.bench.good);
+      ideal *= r;
+    });
+    var idealUnits = ideal * mult;
+    var idealRto = rtoRate;
+    directRates.forEach(function (o) { if (o.key === 'rto') idealRto = Math.min(rtoRate, o.bench.good); });
+    var idealKeep = (1 - idealRto * codShare) * (1 - refund);
+    var idealRevenue = idealUnits * price * idealKeep;
+    var upper = Math.max(0, (idealRevenue * margin - spendM) - profit);
 
-    /* The read: the exact set of steps that are under the healthy line. */
-    var weak = rates.filter(function (r) { return r.status === 'leak' || r.status === 'watch'; });
-    var key = weak.map(function (r) { return r.key; }).join('+');
-    var allWatch = weak.length > 0 && weak.every(function (r) { return r.status === 'watch'; });
-    var cands = RULES.filter(function (r) { return r.weak.join('+') === key; });
-    var rule = null;
-    if (allWatch && overall.status !== 'good') {
-      /* Nothing broken, everything a little under: the audience/price read beats the per-step ones. */
-      rule = RULES.filter(function (r) { return r.id === 'drift'; })[0] || null;
-    }
-    if (!rule) {
-      if (cands.length === 1) rule = cands[0];
-      else if (cands.length > 1) {
-        rule = cands.filter(function (r) { return r.id === (overall.status === 'good' ? 'healthy' : 'audience'); })[0] || cands[0];
-      }
-    }
-    var covered = rule ? leaks.filter(function (r) { return rule.weak.indexOf(r.key) >= 0; }) : [];
-    var dxValue = covered.reduce(function (t, r) { return t + r.value; }, 0);
+    var top = leaks[0] || null;
+    var x = { s: s, allHealthy: allHealthy, profit: profit, judged: judged, top: top, upper: upper, nLeaks: leaks.length };
+    var pattern = null, family = null;
+    for (var i = 0; i < PATTERNS.length; i++) { if (PATTERNS[i].when(x)) { pattern = PATTERNS[i]; break; } }
+    if (pattern && pattern.id === 'top-leak' && top) family = FAMILIES[top.def.family];
+    var read = pattern && pattern.title ? { title: pattern.title, read: pattern.read } : (family || { title: '', read: '' });
+    if (!read.title && top) read = { title: FAMILIES[top.def.family].title, read: FAMILIES[top.def.family].read };
+    if (!read.title) read = { title: 'Everything here is inside the noise', read: 'No step is far enough below its healthy line to be worth acting on. Check the money strip: if the unit economics work, your constraint is volume, not conversion.' };
+    var causes = (pattern && pattern.causes) ? pattern.causes : (top ? top.def.causes : []);
+    var fixes = (pattern && pattern.fixes) ? pattern.fixes : (top ? top.def.fixes : []);
 
     var problems = [];
-    if (S.funnel === 'ad' && num(c.views) > num(c.clicks) && num(c.clicks) > 0) problems.push('More page views than clicks. Check the two numbers.');
-    if (num(c.checkouts) > num(c.views) && num(c.views) > 0) problems.push('More checkouts than page views. Check the two numbers.');
-    if (num(c.purchases) > num(c.checkouts) && num(c.checkouts) > 0) problems.push('More purchases than checkouts. Check the two numbers.');
+    rates.forEach(function (o) { if (o.rate != null && o.rate > 1.0001) problems.push(o.def.label + ' is over 100%. One of the two counts is wrong.'); });
+    if (num(c[rates.length ? rates[rates.length - 1].to : f.resultStage]) > num(c[f.chain[0][0]])) problems.push('A later step is bigger than an earlier one. Check the counts.');
 
-    return {
-      funnel: f, mult: mult, aov: aov, rates: rates, overall: overall, leaks: leaks,
-      purchasesMonth: purchasesMonth, idealMonth: idealMonth,
-      gapValue: Math.max(0, idealMonth - purchasesMonth) * aov,
-      rule: rule, dxValue: dxValue, problems: problems, weak: weak, allWatch: allWatch,
-      thin: purchasesMonth > 0 && purchasesMonth < 15,
-      empty: num(c[f.overall.to]) === 0
-    };
+    return { f: f, mult: mult, price: price, margin: margin, rates: rates, directRates: directRates, all: all, leaks: leaks,
+      units: units, spend: spendM, revenue: revenue, profit: profit, profitPerUnit: profitPerUnit, roas: roas, breakeven: breakeven,
+      keepFactor: keepFactor, judged: judged, allHealthy: allHealthy, pattern: pattern, read: read, top: top,
+      upper: upper, problems: problems, trivial: trivial, causes: causes, fixes: fixes,
+      thin: units > 0 && units < 5, empty: num(c[f.resultStage]) === 0 && num(c[f.chain[0][0]]) === 0 };
   }
 
-  /* ---------- views ---------- */
-  var app = document.getElementById('app');
-  var backBtn = document.getElementById('back');
-  var tabbar = document.getElementById('tabbar');
-  var menu = document.getElementById('menu');
-
-  function go(hash) { location.hash = hash; }
+  /* ---------- shell ---------- */
+  var app = document.getElementById('app'), backBtn = document.getElementById('back'),
+    tabbar = document.getElementById('tabbar'), menu = document.getElementById('menu');
+  function go(h) { location.hash = h; }
 
   function render() {
     var v = (location.hash || '#start').slice(1);
@@ -158,400 +156,162 @@
     menu.hidden = true;
     document.getElementById('menuBtn').setAttribute('aria-expanded', 'false');
     tabbar.hidden = (v === 'start');
-    Array.prototype.forEach.call(tabbar.querySelectorAll('a'), function (a) {
-      a.setAttribute('aria-current', a.getAttribute('data-tab') === v ? 'true' : 'false');
-    });
+    Array.prototype.forEach.call(tabbar.querySelectorAll('a'), function (a) { a.setAttribute('aria-current', a.getAttribute('data-tab') === v ? 'true' : 'false'); });
     backBtn.hidden = (v === 'start');
     window.scrollTo(0, 0);
-    if (v === 'numbers') renderNumbers();
-    else if (v === 'leaks') renderLeaks();
-    else if (v === 'report') renderReport();
-    else if (v === 'benchmarks') renderBenchmarks();
-    else if (v === 'log') renderLog();
-    else renderStart();
+    var fn = window.FL && window.FL['render' + v.charAt(0).toUpperCase() + v.slice(1)];
+    if (fn) fn(); else renderStart();
   }
 
   function renderStart() {
-    var hasData = num(S.counts.purchases) > 0 || num(S.counts.checkouts) > 0;
-    var a = hasData ? analyze() : null;
-    var top = a && a.leaks.length ? a.leaks[0] : null;
-    var h = '';
-    h += '<section class="hero"><h1>Find where the money is leaking.</h1>';
-    h += '<p class="lead">Put in your numbers. It ranks the leaks in rupees per month, then names the most likely cause and what to fix first.</p></section>';
-
-    if (top) {
-      h += '<button class="resume" id="resume"><div><div class="rk">Your last reading</div>' +
-        '<div class="rv"><b>' + money(top.value) + '</b> a month leaking ' + WHERE[top.key] + '</div></div>' +
-        '<div class="arrow">\u2192</div></button>';
+    var a = analyze(), hasData = a.judged > 0;
+    var h = '<section class="hero"><h1>Find where the money is leaking.</h1>' +
+      '<p class="lead">Pick your funnel, put in the numbers, and it ranks what is costing you by rupees per month, then names the likely cause and the fix.</p></section>';
+    if (hasData && a.top) {
+      h += '<button class="resume" id="resume"><div><div class="rk">Your last reading \u00B7 ' + esc(FUNNELS[S.funnel].name) + '</div>' +
+        '<div class="rv"><b>' + money(a.top.value) + ' a month</b> lost on ' + esc(a.top.def.short) + '</div></div><div class="arrow">\u2192</div></button>';
     }
-
     h += '<div class="slabel">Which funnel</div>';
-    ['ad', 'page'].forEach(function (k) {
+    ['lead', 'ecom', 'vsl', 'call'].forEach(function (k) {
       var f = FUNNELS[k];
       h += '<button class="pick" data-funnel="' + k + '" aria-pressed="' + (S.funnel === k) + '">' +
-        '<div class="pt">' + esc(f.name) + '</div>' +
-        '<div class="ps">' + esc(f.sub) + '.</div>' +
-        '<div class="tagline">' + f.stages.length + ' numbers</div></button>';
+        '<div class="pt">' + esc(f.name) + '</div><div class="ps">' + esc(f.sub) + '</div>' +
+        '<div class="tagline">' + f.chain.length + ' steps</div></button>';
     });
     h += '<div class="btnrow"><button class="btn primary" id="goNumbers">Enter my numbers</button></div>';
-    h += '<button class="btn quiet" id="demoBtn" style="margin-top:10px">See it with example numbers</button>';
+    h += '<button class="btn quiet" id="demoBtn" style="margin-top:10px">See it with an example</button>';
     h += '<p class="foot" style="margin-top:26px">No accounts, no keys, nothing sent anywhere. The arithmetic runs in this page and your numbers stay in this browser.</p>';
     app.innerHTML = h;
-
     Array.prototype.forEach.call(app.querySelectorAll('[data-funnel]'), function (b) {
-      b.onclick = function () {
-        S.funnel = b.getAttribute('data-funnel');
-        save(); renderStart();
-      };
+      b.onclick = function () { S.funnel = b.getAttribute('data-funnel'); S.counts = {}; S.direct = {}; save(); renderStart(); };
     });
     document.getElementById('goNumbers').onclick = function () { go('numbers'); };
     document.getElementById('demoBtn').onclick = function () {
       var ex = EXAMPLES[S.funnel];
-      S.period = ex.period; S.aov = ex.aov; S.counts = Object.assign({}, ex.counts);
+      S.temp = ex.temp; S.period = ex.period; S.price = ex.price; S.margin = ex.margin;
+      S.counts = Object.assign({}, ex.counts); S.direct = Object.assign({}, ex.direct || {});
+      if (ex.codShare != null) S.codShare = ex.codShare; if (ex.refundPct != null) S.refundPct = ex.refundPct;
       save(); go('leaks');
     };
-    if (top) document.getElementById('resume').onclick = function () { go('leaks'); };
+    if (hasData && a.top) document.getElementById('resume').onclick = function () { go('leaks'); };
   }
 
   function renderNumbers() {
-    var f = FUNNELS[S.funnel];
-    var a = analyze();
-    var h = '';
-    h += '<div class="slabel">' + esc(f.name) + '</div>';
-    h += '<p class="hint" style="margin-top:2px">' + esc(f.where) + '</p>';
+    var f = FUNNELS[S.funnel], a = analyze(), h = '';
+    h += '<div class="slabel">' + esc(f.name) + '</div><p class="hint" style="margin-top:2px">' + esc(f.where) + '</p>';
+
+    h += '<div class="field"><span class="flabel">Traffic</span><div class="seg" id="temp">' +
+      '<button data-temp="cold" aria-pressed="' + (S.temp === 'cold') + '">Cold</button>' +
+      '<button data-temp="warm" aria-pressed="' + (S.temp === 'warm') + '">Warm</button></div>' +
+      '<p class="hint">Cold: new people. Warm: retargeting, your list, past buyers. Benchmarks move with it.</p></div>';
 
     h += '<div class="field"><span class="flabel">Your numbers are for one</span><div class="seg" id="period">';
-    Object.keys(PERIODS).forEach(function (k) {
-      h += '<button data-period="' + k + '" aria-pressed="' + (S.period === k) + '">' + PERIODS[k].label + '</button>';
-    });
+    Object.keys(PERIODS).forEach(function (k) { h += '<button data-period="' + k + '" aria-pressed="' + (S.period === k) + '">' + PERIODS[k].label + '</button>'; });
     h += '</div></div>';
 
-    h += '<div class="field"><label for="label">What is this for</label>' +
-      '<div class="numbox textbox"><input id="label" type="text" value="' + esc(S.label || '') + '" placeholder="PM bundle" autocomplete="off"></div></div>';
+    h += '<div class="two" style="margin-top:18px"><div><span class="cap">' + esc(f.priceLabel) + '</span>' +
+      '<div class="numbox"><span class="pre">\u20B9</span><input id="price" inputmode="numeric" value="' + esc(S.price) + '" placeholder="' + (S.funnel === 'ecom' ? '899' : S.funnel === 'call' ? '45000' : '9999') + '"></div></div>' +
+      '<div><span class="cap">Margin %</span><div class="numbox"><input id="margin" inputmode="numeric" value="' + esc(S.margin) + '" placeholder="60"><span class="pre">%</span></div></div></div>';
 
-    h += '<div class="field"><label for="aov">Average sale value</label>' +
-      '<div class="numbox"><span class="pre">\u20B9</span><input id="aov" inputmode="numeric" value="' + esc(S.aov) + '" placeholder="449"></div>' +
-      '<p class="hint">Include your order bump. \u20B9299 plus a \u20B950 bump is about \u20B9349.</p></div>';
+    if (S.funnel === 'ecom') {
+      h += '<div class="two" style="margin-top:10px"><div><span class="cap">COD share of orders</span>' +
+        '<div class="numbox"><input id="codShare" inputmode="numeric" value="' + esc(S.codShare) + '" placeholder="60"><span class="pre">%</span></div></div>' +
+        '<div><span class="cap">Refunds</span><div class="numbox"><input id="refundPct" inputmode="numeric" value="' + esc(S.refundPct) + '" placeholder="3"><span class="pre">%</span></div></div></div>';
+    }
 
+    h += '<div class="slabel" style="margin-top:26px">The numbers</div>';
     f.stages.forEach(function (st, i) {
-      var rate = a.rates[i - 1];
-      h += '<div class="stage"><div class="sl"><span class="n">' + (i + 1) + '</span><span class="t">' + esc(st.label) + '</span></div>';
-      h += '<div class="where">' + esc(st.where) + '</div>';
-      h += '<div class="numbox"><input inputmode="numeric" data-stage="' + st.key + '" value="' + esc(S.counts[st.key] == null ? '' : S.counts[st.key]) + '" placeholder="' + st.ph + '"></div>';
-      if (rate) {
-        h += '<div class="rate ' + rate.status + '"><span class="dot ' + rate.status + '"></span><b>' + pct(rate.rate) + '</b>' +
-          '<span class="flow">' + rate.bench.short.replace(' to ', ' \u2192 ') + '</span>' +
-          '<span class="verdict">healthy ' + pct(rate.bench.good) + '+</span></div>';
-      }
-      h += '</div>';
+      var rate = null;
+      a.rates.forEach(function (o) { if (o.to === st.key || (o.key === 'ctr' && st.key === 'clicks')) rate = o; });
+      h += '<div class="srow"><div class="sl"><span class="lbl">' + esc(st.label) + '</span>' +
+        '<span class="wh">' + esc(st.where) + '</span></div>' +
+        '<div class="numbox sm">' + (st.unit === 'money' ? '<span class="pre">\u20B9</span>' : '') +
+        '<input inputmode="numeric" data-stage="' + st.key + '" value="' + esc(S.counts[st.key] == null ? '' : S.counts[st.key]) + '" placeholder="' + (st.ph || '0') + '"></div></div>';
+      if (rate) h += '<div class="rate ' + rate.status + '" data-rate="' + rate.key + '">' + rateLine(rate) + '</div>';
+    });
+
+    (f.direct || []).forEach(function (key) {
+      var def = RATES[key], o = null;
+      a.directRates.forEach(function (d) { if (d.key === key) o = d; });
+      h += '<div class="srow"><div class="sl"><span class="lbl">' + esc(def.label) + '</span>' +
+        '<span class="wh">From your logistics or returns report</span></div>' +
+        '<div class="numbox sm"><input inputmode="numeric" data-direct="' + key + '" value="' + esc(S.direct[key] == null ? '' : S.direct[key]) + '" placeholder="15"><span class="pre">%</span></div></div>';
+      if (o) h += '<div class="rate ' + o.status + '" data-rate="' + key + '">' + rateLine(o) + '</div>';
     });
 
     a.problems.forEach(function (p) { h += '<p class="bad">' + esc(p) + '</p>'; });
-
-    h += '<p class="hint" id="monthly" style="margin-top:16px">At this setting: <b style="color:var(--ink)">' +
-      Math.round(a.purchasesMonth).toLocaleString('en-IN') + ' purchases a month</b>, about ' +
-      money(Math.round(a.purchasesMonth * a.aov)) + ' of revenue.</p>';
-
-    h += '<p class="hint" style="margin-top:24px">Not sure where a number lives? Tap Menu, then Benchmarks, to see what each step is compared against.</p>';
+    h += '<p class="hint" id="monthly" style="margin-top:18px">' + monthlyLine(a) + '</p>';
     h += '<div class="actionbar"><button class="btn primary" id="showLeaks">Show me the leaks</button></div>';
     app.innerHTML = h;
 
-    Array.prototype.forEach.call(app.querySelectorAll('[data-period]'), function (b) {
-      b.onclick = function () { S.period = b.getAttribute('data-period'); save(); renderNumbers(); };
+    Array.prototype.forEach.call(app.querySelectorAll('[data-temp]'), function (b) { b.onclick = function () { S.temp = b.getAttribute('data-temp'); save(); renderNumbers(); }; });
+    Array.prototype.forEach.call(app.querySelectorAll('[data-period]'), function (b) { b.onclick = function () { S.period = b.getAttribute('data-period'); save(); renderNumbers(); }; });
+    ['price', 'margin', 'codShare', 'refundPct'].forEach(function (id) {
+      var el = document.getElementById(id); if (!el) return;
+      el.oninput = function () { S[id] = el.value; save(); soft(); };
     });
-    var labelEl = document.getElementById('label');
-    labelEl.oninput = function () { S.label = labelEl.value; save(); };
-    var aovEl = document.getElementById('aov');
-    aovEl.oninput = function () { S.aov = aovEl.value; save(); softUpdate(); };
     Array.prototype.forEach.call(app.querySelectorAll('[data-stage]'), function (inp) {
-      inp.oninput = function () { S.counts[inp.getAttribute('data-stage')] = inp.value; save(); softUpdate(); };
+      inp.oninput = function () { S.counts[inp.getAttribute('data-stage')] = inp.value; save(); soft(); };
       inp.onkeydown = function (e) {
-        if (e.key === 'Enter') {
-          var all = Array.prototype.slice.call(app.querySelectorAll('[data-stage]'));
-          var idx = all.indexOf(inp);
-          if (idx >= 0 && idx < all.length - 1) all[idx + 1].focus(); else inp.blur();
-        }
+        if (e.key !== 'Enter') return;
+        var all = Array.prototype.slice.call(app.querySelectorAll('[data-stage],[data-direct]'));
+        var i = all.indexOf(inp); if (i >= 0 && i < all.length - 1) all[i + 1].focus(); else inp.blur();
       };
+    });
+    Array.prototype.forEach.call(app.querySelectorAll('[data-direct]'), function (inp) {
+      inp.oninput = function () { S.direct[inp.getAttribute('data-direct')] = inp.value; save(); soft(); };
     });
     document.getElementById('showLeaks').onclick = function () { go('leaks'); };
 
-    function softUpdate() {
+    function soft() {
       var aa = analyze();
-      var rates = app.querySelectorAll('.stage');
-      f.stages.forEach(function (st, i) {
-        var r = aa.rates[i - 1];
-        var box = rates[i];
-        if (!box) return;
-        var old = box.querySelector('.rate');
-        if (!r) { if (old) old.remove(); return; }
-        var html = '<span class="dot ' + r.status + '"></span><b>' + pct(r.rate) + '</b>' +
-          '<span class="flow">' + r.bench.short.replace(' to ', ' \u2192 ') + '</span>' +
-          '<span class="verdict">healthy ' + pct(r.bench.good) + '+</span>';
-        if (old) { old.className = 'rate ' + r.status; old.innerHTML = html; }
-        else { var d = document.createElement('div'); d.className = 'rate ' + r.status; d.innerHTML = html; box.appendChild(d); }
+      Array.prototype.forEach.call(app.querySelectorAll('[data-rate]'), function (el) {
+        var key = el.getAttribute('data-rate'), o = null;
+        aa.all.forEach(function (r) { if (r.key === key) o = r; });
+        if (!o) { el.className = 'rate none'; el.innerHTML = ''; return; }
+        el.className = 'rate ' + o.status; el.innerHTML = rateLine(o);
       });
-      var mo = document.getElementById('monthly');
-      if (mo) mo.innerHTML = 'At this setting: <b style="color:var(--ink)">' + Math.round(aa.purchasesMonth).toLocaleString('en-IN') +
-        ' purchases a month</b>, about ' + money(Math.round(aa.purchasesMonth * aa.aov)) + ' of revenue.';
+      var mo = document.getElementById('monthly'); if (mo) mo.innerHTML = monthlyLine(aa);
       Array.prototype.forEach.call(app.querySelectorAll('.bad'), function (n) { n.remove(); });
-      if (aa.problems.length) {
-        aa.problems.forEach(function (p) {
-          var el = document.createElement('p'); el.className = 'bad'; el.textContent = p; app.appendChild(el);
-        });
-      }
+      aa.problems.forEach(function (p) { var el = document.createElement('p'); el.className = 'bad'; el.textContent = p; app.appendChild(el); });
     }
   }
 
-  function renderLeaks() {
-    var a = analyze();
-    if (a.empty) {
-      app.innerHTML = '<div class="hero"><h1>No purchases in these numbers.</h1><p class="lead">Put in the counts at every step, including purchases, then come back.</p></div>' +
-        '<div class="btnrow"><button class="btn primary" onclick="location.hash=\'numbers\'">Enter my numbers</button></div>';
-      return;
-    }
-    var top = a.leaks[0] || null;
-    var h = '';
-    h += '<div class="headline"><div class="kicker">' + esc(S.label ? S.label + ' \u00B7 ' : '') + esc(a.funnel.name) + ' \u00B7 ' + PERIODS[S.period].label.toLowerCase() + ' numbers \u00B7 ' + today() + '</div>';
-    if (top) {
-      var second = a.leaks[1];
-      h += '<h2>You are losing <em>' + money(top.value) + ' a month</em> ' + WHERE[top.key] + '.</h2>';
-      h += '<p class="sub">That is about ' + Math.round(top.extra * a.mult) + ' sales a month you are not making.' +
-        (second ? ' Next biggest: ' + money(second.value) + ' ' + WHERE[second.key] + '.' : '') + '</p>';
-    } else {
-      h += '<h2>No step is under the healthy line.</h2><p class="sub">Nothing to fix in the funnel itself. See the read below.</p>';
-    }
-    h += '</div>';
-
-    if (a.thin) {
-      h += '<div class="caveat">Small sample: ' + Math.round(a.purchasesMonth) + ' purchases a month. Treat the order of these leaks as provisional and re-run it after a week of data.</div>';
-    }
-    if (a.allWatch) {
-      h += '<div class="caveat">Nothing here is badly broken. Every weak step is close to the healthy line, so read the rupee numbers as what a small improvement is worth, not as a hole in the floor.</div>';
-    }
-
-    a.leaks.forEach(function (r, i) {
-      var width = Math.max(4, Math.min(100, (r.rate / r.bench.good) * 100));
-      var col = r.status === 'leak' ? 'var(--leak)' : 'var(--watch)';
-      h += '<div class="lk"><div class="r1"><span class="rank">' + (i + 1) + '</span>' +
-        '<span class="name">' + esc(SHORTNAME[r.key]) + '</span>' +
-        '<span class="amt">' + money(r.value) + '</span></div>' +
-        '<div class="r2"><span class="dot ' + r.status + '"></span><b>' + pct(r.rate) + '</b> now \u00B7 healthy is ' + pct(r.bench.good) + '+</div>' +
-        '<div class="bar"><i style="width:' + width + '%;background:' + col + '"></i></div>' +
-        '<div class="mean">' + esc(MEANING[r.key]) + ' At the healthy line you would make ' + Math.round(r.extra * a.mult) + ' more sales a month.</div></div>';
-    });
-
-    if (a.rule) {
-      var ev = [];
-      a.rule.weak.forEach(function (k) {
-        var r = a.rates.filter(function (x) { return x.key === k; })[0];
-        if (!r || r.rate == null) return;
-        ev.push('<b>' + pct(r.rate) + '</b> of ' + r.up.toLocaleString('en-IN') + ' ' + STAGE_LABEL[r.from] + ' became ' + TO_LABEL[r.to] + '. Healthy is ' + pct(r.bench.good) + '+.');
-      });
-      if (a.dxValue > 0) ev.push('Together that is <b>' + money(a.dxValue) + ' a month</b>, ' + Math.round(a.dxValue / Math.max(1, a.aov)) + ' sales at your average sale value.');
-
-      h += '<section class="dx"><div class="kicker">The read</div><h3>' + esc(a.rule.title) + '</h3>';
-      h += '<p class="read">' + esc(a.rule.read) + '</p>';
-      if (ev.length) h += '<ul class="ev">' + ev.map(function (e) { return '<li>' + e + '</li>'; }).join('') + '</ul>';
-      h += '<div class="slabel">Most likely causes</div><ul class="causes">';
-      a.rule.causes.forEach(function (c) {
-        h += '<li><div class="ct">' + esc(c.t) + '</div><div class="ck"><b>Check:</b> ' + esc(c.c) + '</div></li>';
-      });
-      h += '</ul><div class="slabel">Fix this week</div><ol class="fixes">';
-      a.rule.fixes.forEach(function (f, i) { h += '<li><span class="num">' + (i + 1) + '</span>' + esc(f) + '</li>'; });
-      h += '</ol></section>';
-    }
-
-    if (a.gapValue > 0) {
-      h += '<div class="upper">If every leak hit the healthy line at the same time: <b>' + money(a.gapValue) + ' more a month</b>. ' +
-        'That is an upper bound, not a promise. Fix one step, re-measure, then look again.</div>';
-    }
-
-    h += '<p class="hint" style="margin-top:22px"><a href="#benchmarks" style="color:var(--accent)">Benchmarks used \u2192</a> Every line of this is arithmetic on your numbers, plus a written list of causes. Nothing was guessed by a model.</p>';
-    h += '<div class="btnrow"><button class="btn" id="saveReading">Save this reading</button><button class="btn primary" id="toReport">Make the report</button></div>';
-    app.innerHTML = h;
-    document.getElementById('toReport').onclick = function () { go('report'); };
-    document.getElementById('saveReading').onclick = function () {
-      S.log.unshift({
-        ts: Date.now(), funnel: S.funnel, period: S.period, aov: S.aov, label: S.label,
-        counts: Object.assign({}, S.counts), bench: JSON.parse(JSON.stringify(S.bench)),
-        value: top ? Math.round(top.value) : 0, topKey: top ? top.key : null,
-        title: a.rule ? a.rule.title : ''
-      });
-      S.log = S.log.slice(0, 40);
-      save();
-      document.getElementById('saveReading').textContent = 'Saved';
-      document.getElementById('saveReading').disabled = true;
-    };
+  function rateLine(o) {
+    if (o.status === 'unknown') return '<span class="dot none"></span><span class="verdict">Needs ' + inr(o.needed) + ' more ' + esc(o.def.denomLabel) + ' to judge</span>';
+    var v = o.inverse ? (o.rate <= o.bench.good ? 'healthy' : 'healthy under ' + pct(o.bench.good))
+      : 'healthy ' + pct(o.bench.good) + '+';
+    return '<span class="dot ' + o.status + '"></span><b>' + pct(o.rate) + '</b>' +
+      '<span class="flow">' + esc(o.def.short) + '</span><span class="verdict">' + v + '</span>';
   }
 
-  function reportText(a) {
-    var f = a.funnel;
-    var lines = [];
-    lines.push('FUNNEL REPORT - ' + (S.label ? S.label + ' - ' : '') + f.name);
-    lines.push(today() + ' \u00B7 numbers for one ' + PERIODS[S.period].label.toLowerCase() + ' \u00B7 average sale ' + money(a.aov));
-    lines.push('');
-    lines.push('Stage'.padEnd(26) + 'Count'.padStart(9) + 'Rate'.padStart(9) + '  Healthy');
-    f.stages.forEach(function (st, i) {
-      var r = a.rates[i - 1];
-      var rate = r ? pct(r.rate) : '-';
-      var healthy = r ? pct(r.bench.good) + '+' : '';
-      var status = r ? (r.status === 'good' ? 'ok' : r.status === 'watch' ? 'below' : 'LEAK') : '';
-      lines.push(st.label.padEnd(26) + String(num(S.counts[st.key])).padStart(9) + rate.padStart(9) + '  ' + healthy + ' ' + status);
-    });
-    lines.push('');
-    if (a.leaks.length) {
-      var t = a.leaks[0];
-      lines.push('Biggest leak: ' + money(t.value) + ' a month ' + WHERE[t.key] + ' (' + Math.round(t.extra * a.mult) + ' sales).');
-      a.leaks.slice(1).forEach(function (r) {
-        lines.push('  next: ' + money(r.value) + ' a month ' + WHERE[r.key]);
-      });
-    } else {
-      lines.push('No step is under the healthy line.');
-    }
-    if (a.rule) {
-      lines.push('');
-      lines.push('The read: ' + a.rule.title);
-      lines.push(a.rule.read);
-      lines.push('');
-      lines.push('Fix first:');
-      a.rule.fixes.slice(0, 3).forEach(function (x, i) { lines.push('  ' + (i + 1) + '. ' + x); });
-    }
-    lines.push('');
-    lines.push('Method: your numbers, compared step by step against published and working-assumption benchmarks. Rupee values are the extra sales each step would make at the healthy line, times your average sale.');
-    lines.push('Numbers entered by hand. Not audited.');
-    return lines.join('\n');
+  function monthlyLine(a) {
+    var bits = [];
+    if (a.units) bits.push('<b style="color:var(--ink)">' + inr(a.units) + ' ' + (S.funnel === 'lead' || S.funnel === 'call' ? 'deals' : 'orders') + ' a month</b>');
+    if (a.revenue) bits.push(money(a.revenue) + ' revenue');
+    if (a.profit) bits.push('<b style="color:' + (a.profit >= 0 ? 'var(--good)' : 'var(--leak)') + '">' + money(a.profit) + ' profit</b>');
+    if (a.roas) bits.push('ROAS ' + a.roas.toFixed(2));
+    return bits.length ? 'At this setting: ' + bits.join(', ') + '.' : 'Put in your numbers to see what the month adds up to.';
   }
 
-  function renderReport() {
-    var a = analyze();
-    if (a.empty) { go('numbers'); return; }
-    var f = a.funnel;
-    var top = a.leaks[0];
-    var h = '<div class="sheet"><h2>Funnel report</h2>';
-    h += '<div class="meta">' + (S.label ? '<b style="color:var(--ink)">' + esc(S.label) + '</b> \u00B7 ' : '') + esc(f.name) + ' \u00B7 ' + today() + ' \u00B7 numbers for one ' + PERIODS[S.period].label.toLowerCase() + ' \u00B7 average sale ' + money(a.aov) + '</div>';
+  /* views are defined in views.js */
+  window.FL = { S: function () { return S; }, analyze: analyze, go: go, money: money, pct: pct, esc: esc, today: today, inr: inr,
+    PERIODS: PERIODS, save: save, rateLine: rateLine, render: render,
+    setS: function (s) { S = s; }, isDemo: function () { return demo; } };
 
-    h += '<table class="tbl"><thead><tr><th>Stage</th><th class="n">Count</th><th class="n">Rate</th><th class="n"></th></tr></thead><tbody>';
-    f.stages.forEach(function (st, i) {
-      var r = a.rates[i - 1];
-      h += '<tr><td>' + esc(st.label) + '</td><td class="n">' + num(S.counts[st.key]).toLocaleString('en-IN') + '</td>' +
-        '<td class="n">' + (r ? '<b>' + pct(r.rate) + '</b><span class="hb">healthy ' + pct(r.bench.good) + '+</span>' : '') + '</td>' +
-        '<td class="n">' + (r ? '<span class="st ' + r.status + '">' + (r.status === 'good' ? 'ok' : r.status === 'watch' ? 'below' : 'leak') + '</span>' : '') + '</td></tr>';
-    });
-    h += '</tbody></table>';
-
-    if (top) {
-      h += '<p class="callout">Biggest leak: <b>' + money(top.value) + ' a month</b> ' + WHERE[top.key] + '. About ' + Math.round(top.extra * a.mult) + ' sales a month.</p>';
-    }
-    if (a.rule) {
-      h += '<p class="callout" style="margin-top:14px"><b>' + esc(a.rule.title) + '</b></p>';
-      h += '<p style="font-size:.92rem;color:var(--muted);margin-top:8px;line-height:1.5">' + esc(a.rule.read) + '</p>';
-      h += '<p style="font-size:.72rem;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-top:18px">Fix first</p><ol>';
-      a.rule.fixes.slice(0, 3).forEach(function (x) { h += '<li>' + esc(x) + '</li>'; });
-      h += '</ol>';
-    }
-    if (a.leaks.length > 1) {
-      h += '<p style="font-size:.72rem;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-top:18px">All leaks, by rupees</p><ol>';
-      a.leaks.forEach(function (r) { h += '<li>' + esc(SHORTNAME[r.key]) + ': ' + money(r.value) + ' a month</li>'; });
-      h += '</ol>';
-    }
-    h += '<p class="foot">How this was worked out: each step is compared with a benchmark, and the rupee value is the extra sales that step would make at the healthy line, multiplied by the average sale. Steps are valued one at a time, so the numbers do not add up to a single total. Benchmarks: published where available, working assumptions marked in the tool. Numbers entered by hand, not audited.</p>';
-    h += '</div>';
-
-    h += '<div class="btnrow"><button class="btn" id="copyReport">Copy as text</button><button class="btn" id="printReport">Save as PDF</button></div>';
-    app.innerHTML = h;
-    document.getElementById('printReport').onclick = function () { window.print(); };
-    document.getElementById('copyReport').onclick = function () {
-      var t = reportText(a);
-      var btn = document.getElementById('copyReport');
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(t).then(function () { btn.textContent = 'Copied'; }, function () { fallback(t, btn); });
-      } else fallback(t, btn);
-      function fallback(txt, b) {
-        var ta = document.createElement('textarea');
-        ta.value = txt; document.body.appendChild(ta); ta.select();
-        try { document.execCommand('copy'); b.textContent = 'Copied'; } catch (e) { b.textContent = 'Select and copy'; }
-        ta.remove();
-      }
-    };
-  }
-
-  function renderBenchmarks() {
-    var h = '<div class="hero" style="padding-bottom:6px"><h1 style="font-size:1.5rem">What each step is compared against</h1>' +
-      '<p class="lead" style="font-size:.95rem">Two lines matter: the healthy line, and the line below which a step counts as a leak. Change either if your own data says better.</p></div>';
-    ['load', 'page', 'pay', 'overall'].forEach(function (k) {
-      var b = benchFor(k);
-      h += '<div class="bench"><div class="bh"><span class="bn">' + esc(b.name) + '</span>' +
-        '<span class="tag ' + (b.tag === 'sourced' ? 'src' : 'asm') + '">' + (b.tag === 'sourced' ? 'sourced' : 'assumption') + '</span></div>';
-      h += '<div class="two"><div><span class="cap">Healthy</span><div class="numbox"><input inputmode="decimal" data-b="' + k + '" data-f="good" value="' + (b.good * 100).toFixed(1) + '"><span class="pre">%</span></div></div>' +
-        '<div><span class="cap">Leak below</span><div class="numbox"><input inputmode="decimal" data-b="' + k + '" data-f="leak" value="' + (b.leak * 100).toFixed(1) + '"><span class="pre">%</span></div></div></div>';
-      h += '<p class="src">' + esc(b.why) + '</p>';
-      h += '<p class="src" style="margin-top:6px;color:#7d7368">' + esc(b.source) + '</p>';
-      if (b.edited) h += '<button class="btn sm quiet" data-reset="' + k + '" style="margin-top:10px;border:1px solid var(--line)">Reset to default</button>';
-      h += '</div>';
-    });
-    h += '<p class="foot" style="margin-top:26px">The two percentages on each row are the only tuning in this tool. Everything else is arithmetic.</p>';
-    app.innerHTML = h;
-    Array.prototype.forEach.call(app.querySelectorAll('[data-b]'), function (inp) {
-      inp.onchange = function () {
-        var k = inp.getAttribute('data-b'), f = inp.getAttribute('data-f');
-        var v = num(inp.value) / 100;
-        S.bench[k] = S.bench[k] || {};
-        S.bench[k][f] = v;
-        save(); renderBenchmarks();
-      };
-    });
-    Array.prototype.forEach.call(app.querySelectorAll('[data-reset]'), function (btn) {
-      btn.onclick = function () { delete S.bench[btn.getAttribute('data-reset')]; save(); renderBenchmarks(); };
-    });
-  }
-
-  function renderLog() {
-    var h = '<div class="hero" style="padding-bottom:6px"><h1 style="font-size:1.5rem">Saved readings</h1>' +
-      '<p class="lead" style="font-size:.95rem">One row each time you saved. This is the record that shows a fix worked.</p></div>';
-    if (!S.log.length) {
-      h += '<p class="empty">Nothing saved yet. Run the numbers, then hit Save this reading on the leaks screen.</p>';
-    } else {
-      S.log.forEach(function (r, i) {
-        var prev = S.log[i + 1];
-        var delta = prev && prev.funnel === r.funnel && prev.value ? r.value - prev.value : null;
-        var when = new Date(r.ts).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-        h += '<div class="rowlog"><span class="d">' + when + '</span><div class="m">' + (r.label ? esc(r.label) + ' \u00B7 ' : '') + money(r.value) + ' a month' +
-          (r.topKey ? ' ' + WHERE[r.topKey] : '') +
-          (delta != null ? ' <span style="color:' + (delta < 0 ? 'var(--good)' : 'var(--watch)') + '">' + (delta < 0 ? '\u2193 ' + money(-delta) + ' better' : '\u2191 ' + money(delta) + ' worse') + '</span>' : '') +
-          '</div><button class="x" data-del="' + r.ts + '">Delete</button></div>';
-      });
-    }
-    h += '<div class="btnrow"><button class="btn" onclick="location.hash=\'leaks\'">Back to the leaks</button></div>';
-    app.innerHTML = h;
-    Array.prototype.forEach.call(app.querySelectorAll('[data-del]'), function (b) {
-      b.onclick = function () {
-        var ts = Number(b.getAttribute('data-del'));
-        S.log = S.log.filter(function (r) { return r.ts !== ts; });
-        save(); renderLog();
-      };
-    });
-  }
-
-  /* ---------- boot ---------- */
   S = load();
+  var mf = /[?&]f=(lead|ecom|vsl|call)/.exec(location.search);
+  if (mf) S.funnel = mf[1];
   if (demo) {
     var ex = EXAMPLES[S.funnel];
-    S.period = ex.period; S.aov = ex.aov; S.counts = Object.assign({}, ex.counts);
+    S.temp = ex.temp; S.period = ex.period; S.price = ex.price; S.margin = ex.margin;
+    S.counts = Object.assign({}, ex.counts); S.direct = Object.assign({}, ex.direct || {});
+    if (ex.codShare != null) S.codShare = ex.codShare; if (ex.refundPct != null) S.refundPct = ex.refundPct;
   }
-  backBtn.onclick = function () {
-    var v = (location.hash || '#start').slice(1);
-    if (v === 'report') go('leaks');
-    else if (v === 'leaks') go('numbers');
-    else go('start');
-  };
-  document.getElementById('menuBtn').onclick = function () {
-    var open = menu.hidden;
-    menu.hidden = !open;
-    this.setAttribute('aria-expanded', open ? 'true' : 'false');
-  };
-  document.addEventListener('click', function (e) {
-    if (!menu.hidden && !menu.contains(e.target) && e.target.id !== 'menuBtn') menu.hidden = true;
-  });
+  backBtn.onclick = function () { var v = (location.hash || '#start').slice(1); go(v === 'report' ? 'leaks' : v === 'leaks' ? 'numbers' : 'start'); };
+  document.getElementById('menuBtn').onclick = function () { var open = menu.hidden; menu.hidden = !open; this.setAttribute('aria-expanded', open ? 'true' : 'false'); };
+  document.addEventListener('click', function (e) { if (!menu.hidden && !menu.contains(e.target) && e.target.id !== 'menuBtn') menu.hidden = true; });
   window.addEventListener('hashchange', render);
-  render();
+  window.FL.renderStart = renderStart; window.FL.renderNumbers = renderNumbers;
+  setTimeout(render, 0);
 })();
