@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12100e">
+<title>Funnel Leaks</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2714%27 fill=%27%2312100e%27/%3E%3Cpath d=%27M13 17h38L37 34v13l-10 7V34z%27 fill=%27%23e2683f%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="font.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <button class="back" id="back" hidden>Back</button>
+  <div class="brand">Funnel <span>Leaks</span></div>
+  <div class="spacer"></div>
+  <button class="ghost" id="menuBtn" aria-expanded="false">Menu</button>
+</header>
+
+<div class="menu" id="menu" hidden>
+  <a href="#numbers">Numbers</a>
+  <a href="#leaks">Leaks</a>
+  <a href="#report">Report</a>
+  <a href="#benchmarks">Benchmarks</a>
+  <a href="#log">Saved readings</a>
+  <a href="#start">Start over</a>
+</div>
+
+<main class="wrap" id="app"></main>
+
+<nav class="tabbar" id="tabbar" hidden>
+  <a href="#numbers" data-tab="numbers">Numbers</a>
+  <a href="#leaks" data-tab="leaks">Leaks</a>
+  <a href="#report" data-tab="report">Report</a>
+  <a href="#log" data-tab="log">Saved</a>
+</nav>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
