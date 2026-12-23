@@ -1,8 +1,12 @@
 # Funnel Leaks
 
-A static tool that finds where a marketing funnel is losing money, ranks the leaks in rupees per month, and names the likely cause.
+A free marketing funnel calculator that finds where a funnel is losing money, prices each leak in rupees per month, and names the likely cause.
 
-Live: https://mayurmarketing.github.io/funnel-leaks/
+Live: https://mayur.digital/funnel-leaks/
+
+## Who it is for
+
+Performance marketers and founders running paid funnels for Indian digital products priced roughly 299 to 499 rupees. It is for the moment when the conversion rate looks bad but nobody can say which step is costing the most, or what to fix first.
 
 ## What it does
 
@@ -11,6 +15,14 @@ Live: https://mayurmarketing.github.io/funnel-leaks/
 3. Every step below the healthy line is valued in rupees: the extra sales it would make at the healthy line, multiplied by the average sale.
 4. The tool reads the **pattern** across steps, not one step at a time, and names a diagnosis with the evidence that produced it, the likely causes with a way to check each one, and what to fix first.
 5. A report screen produces a page that can be handed to someone who did not enter the numbers.
+
+## Funnel types
+
+Four: lead gen (ads, form, calls, closed deals), ecom (ads, product page, cart, order, delivery and RTO), VSL (ads into a video sales letter, then a checkout) and call booking (ads to a booking calendar, then a call).
+
+## How to use it
+
+Open the live link, pick the funnel type, and enter the counts for the period you are looking at. The tool tells you where to find each number, for example Ads Manager for spend and impressions, and your CRM or sheet for leads, calls and closes. It keeps your numbers in the browser between visits, so you can come back and edit them.
 
 ## No model, no backend
 
